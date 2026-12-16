@@ -1,0 +1,34 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  packages: write   # read shared libs, push image
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          server-id: github                 # matches <repository><id> in pom.xml
+          server-username: GITHUB_ACTOR
+          server-password: GITHUB_TOKEN
+      - name: Test (unit + Testcontainers)
+        run: mvn -B -Pgithub-packages -Dgithub.owner=${{ github.repository_owner }} verify
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - if: github.ref == 'refs/heads/main'
+        name: Build and push image
+        run: |
+          IMAGE=ghcr.io/${{ github.repository_owner }}/metric-service
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          docker build -t $IMAGE:${{ github.sha }} -t $IMAGE:latest .
+          docker push --all-tags $IMAGE

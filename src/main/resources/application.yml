@@ -1,0 +1,84 @@
+server:
+  port: 8083
+  shutdown: graceful
+
+spring:
+  application:
+    name: metric-service
+  # common brings JPA for the other services; this one has no relational database
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
+  data:
+    mongodb:
+      uri: ${MONGO_URI:mongodb://localhost:27017/metric_db}
+      uuid-representation: standard   # UUIDs as BSON binary subtype 4, readable by any driver
+    web:
+      pageable:
+        serialization-mode: via-dto   # stable JSON for Page<T>
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:29092}
+    # Trace propagation through Kafka: producer writes "traceparent" into record headers,
+    # listener continues the trace. (Batch listeners are not observed; see metric storage.)
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        linger.ms: 5
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      max-poll-records: 500
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Keys are fetched from the internal URL; the issuer is validated against the public one
+          # (the "iss" claim in tokens obtained by clients through http://localhost:8180).
+          issuer-uri: ${KEYCLOAK_ISSUER:http://localhost:8180/realms/devicemon}
+          jwk-set-uri: ${KEYCLOAK_JWKS:http://localhost:8180/realms/devicemon/protocol/openid-connect/certs}
+
+management:
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}   # 1.0 locally; ~0.1 in production (or tail sampling in the collector)
+  otlp:
+    tracing:
+      endpoint: ${OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+  observations:
+    key-values:
+      service.namespace: devicemon
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    persist-authorization: true   # keep the pasted token across page reloads
+    try-it-out-enabled: true
+
+common:
+  outbox:
+    enabled: false   # readings go straight to Kafka (Kafka is their system of record)
+  device-access:
+    enabled: false   # JDBC-based; metric-service uses its own MongoDB DeviceProjectionRepository
+
+ingestion:
+  max-batch-size: 1000
+  max-clock-skew: 5m
+  device-status-cache-ttl: 30s
+  publish-timeout: 5s
+  storage-concurrency: 3
+  retention: 30d     # raw readings expire automatically (time-series collection expireAfterSeconds)
